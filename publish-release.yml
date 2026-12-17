@@ -1,0 +1,271 @@
+name: Publish release
+
+# Joins the uploaded parts of an APK, verifies it, publishes the GitHub release
+# and updates manifest.json on main.
+#
+# Everything is checked before anything is published. A mismatch fails the run
+# with nothing published and nothing deleted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, e.g. v1.3.30"
+        required: true
+        type: string
+      title:
+        description: "Release title, e.g. 1.3.30"
+        required: true
+        type: string
+      version_name:
+        description: "versionName expected inside the APK, e.g. 1.3.30"
+        required: true
+        type: string
+      version_code:
+        description: "versionCode expected inside the APK, e.g. 1060"
+        required: true
+        type: string
+      previous_version:
+        description: "Previous versionName that must be absent, e.g. 1.3.29 (optional)"
+        required: false
+        default: ""
+        type: string
+      expected_size:
+        description: "Expected size of the joined APK in bytes"
+        required: true
+        type: string
+      expected_sha256:
+        description: "Expected sha256 of the joined APK"
+        required: true
+        type: string
+      part_urls:
+        description: "Part URLs, one per line, in the order to join them"
+        required: true
+        type: string
+      notes:
+        description: "Manifest notes text"
+        required: true
+        type: string
+      mandatory:
+        description: "Manifest mandatory flag: true or false"
+        required: false
+        default: "false"
+        type: string
+      cert_sha1:
+        description: "Expected signing certificate SHA-1 (colon separated)"
+        required: false
+        default: "DE:31:6C:B6:AB:A4:A8:63:42:4D:72:1D:FD:6C:A4:B5:94:91:60:93"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Validate inputs
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          PART_URLS: ${{ inputs.part_urls }}
+          MANDATORY: ${{ inputs.mandatory }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "tag must look like v1.2.3, got '$TAG'"
+          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "version_name must look like 1.2.3, got '$VERSION_NAME'"
+          [[ "$VERSION_CODE" =~ ^[0-9]+$ ]] || fail "version_code must be an integer, got '$VERSION_CODE'"
+          [[ "$EXPECTED_SIZE" =~ ^[0-9]+$ ]] || fail "expected_size must be an integer, got '$EXPECTED_SIZE'"
+          [[ "$EXPECTED_SHA256" =~ ^[0-9a-fA-F]{64}$ ]] || fail "expected_sha256 must be 64 hex characters"
+          [[ "$MANDATORY" == "true" || "$MANDATORY" == "false" ]] || fail "mandatory must be true or false"
+
+          count=$(printf '%s\n' "$PART_URLS" | grep -c '[^[:space:]]' || true)
+          [ "$count" -ge 1 ] || fail "no part URLs were given"
+          echo "::notice::inputs valid, $count part URL(s)"
+
+      - name: Download parts
+        env:
+          PART_URLS: ${{ inputs.part_urls }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          mkdir -p parts
+
+          n=0
+          while IFS= read -r url; do
+            url="$(echo "$url" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+            [ -z "$url" ] && continue
+            n=$((n + 1))
+            out=$(printf 'parts/part-%03d.bin' "$n")
+
+            # Turn a Drive file link into a direct download, leave other URLs alone.
+            drive_id=""
+            if [[ "$url" == *drive.google.com* ]]; then
+              drive_id=$(echo "$url" | sed -n 's#.*/d/\([A-Za-z0-9_-]\{10,\}\).*#\1#p')
+              if [ -z "$drive_id" ]; then
+                drive_id=$(echo "$url" | sed -n 's#.*[?&]id=\([A-Za-z0-9_-]\{10,\}\).*#\1#p')
+              fi
+              [ -n "$drive_id" ] || fail "could not read a file id out of part $n: $url"
+              url="https://drive.usercontent.google.com/download?id=${drive_id}&export=download&confirm=t"
+            fi
+
+            code=$(curl -sS -L --retry 3 --retry-delay 5 -o "$out" -w '%{http_code}' "$url" || true)
+            size=$(stat -c %s "$out" 2>/dev/null || echo 0)
+            echo "part $n: http $code, $size bytes -> $out"
+            [ "$code" = "200" ] || fail "part $n download returned HTTP $code"
+            [ "$size" -gt 0 ] || fail "part $n is empty"
+
+            # A sign-in page or an error page is not a part. Fail before joining.
+            if head -c 4096 "$out" | grep -qi '<!doctype html\|<html'; then
+              fail "part $n looks like an HTML page (a sign-in or error page), not APK bytes; check that the link is shared as anyone with the link"
+            fi
+          done <<< "$PART_URLS"
+
+          [ "$n" -ge 1 ] || fail "no parts downloaded"
+          echo "::notice::downloaded $n part(s)"
+
+      - name: Join parts and verify size and sha256
+        env:
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          ls -l parts
+          cat parts/part-*.bin > "$APK"
+
+          actual_size=$(stat -c %s "$APK")
+          actual_sha=$(sha256sum "$APK" | awk '{print $1}')
+          echo "joined file:    $APK"
+          echo "computed size:  $actual_size"
+          echo "computed sha256: $actual_sha"
+          echo "expected size:  $EXPECTED_SIZE"
+          echo "expected sha256: $EXPECTED_SHA256"
+
+          [ "$actual_size" = "$EXPECTED_SIZE" ] || fail "size mismatch: joined $actual_size bytes, expected $EXPECTED_SIZE - nothing published"
+          [ "$actual_sha" = "$(echo "$EXPECTED_SHA256" | tr 'A-F' 'a-f')" ] || fail "sha256 mismatch: joined $actual_sha, expected $EXPECTED_SHA256 - nothing published"
+          echo "::notice::size and sha256 match the expected whole-APK values"
+
+      - name: Check the APK's identity
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          PREVIOUS_VERSION: ${{ inputs.previous_version }}
+          CERT_SHA1: ${{ inputs.cert_sha1 }}
+        run: |
+          set -euo pipefail
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          python3 .github/scripts/verify_apk.py "$APK" "$VERSION_NAME" "$VERSION_CODE" "$CERT_SHA1" "$PREVIOUS_VERSION"
+
+      - name: Create the release and attach the APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          TITLE: ${{ inputs.title }}
+          NOTES: ${{ inputs.notes }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          set -euo pipefail
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::release $TAG already exists - refusing to touch it"
+            exit 1
+          fi
+          gh release create "$TAG" "$APK" \
+            --title "$TITLE" \
+            --notes "$NOTES" \
+            --target main \
+            --latest
+          echo "::notice::release $TAG created with asset $APK"
+
+      - name: Verify the published asset without signing in
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK}"
+          curl -sS -L -o published.apk "$url"
+          size=$(stat -c %s published.apk)
+          sha=$(sha256sum published.apk | awk '{print $1}')
+          echo "downloaded anonymously: $size bytes, sha256 $sha"
+          [ "$size" = "$EXPECTED_SIZE" ] || fail "published asset size is $size, expected $EXPECTED_SIZE"
+          [ "$sha" = "$(echo "$EXPECTED_SHA256" | tr 'A-F' 'a-f')" ] || fail "published asset sha256 is $sha, expected $EXPECTED_SHA256"
+          echo "::notice::published asset matches the verified file"
+
+      - name: Update manifest.json on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          NOTES: ${{ inputs.notes }}
+          MANDATORY: ${{ inputs.mandatory }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$work/repo"
+          cd "$work/repo"
+
+          python3 - "$TAG" "$VERSION_NAME" "$VERSION_CODE" "$EXPECTED_SIZE" "$EXPECTED_SHA256" "$NOTES" "$MANDATORY" <<'PY'
+          import json
+          import sys
+
+          tag, name, code, size, sha, notes, mandatory = sys.argv[1:8]
+          manifest = {
+              "versionCode": int(code),
+              "versionName": name,
+              "apkUrl": f"https://github.com/{__import__('os').environ['GITHUB_REPOSITORY']}/releases/download/{tag}/AccessibleStudyHub-{name}.apk",
+              "sizeBytes": int(size),
+              "sha256": sha.lower(),
+              "notes": notes,
+              "mandatory": mandatory == "true",
+          }
+          with open("manifest.json", "w") as fh:
+              json.dump(manifest, fh, separators=(",", ":"))
+              fh.write("\n")
+          print(json.dumps(manifest, separators=(",", ":")))
+          PY
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          git commit -m "manifest: ${VERSION_NAME}"
+          git push origin HEAD:main
+          echo "::notice::manifest.json now points at ${TAG}"
+
+      - name: Summary
+        env:
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          {
+            echo "### Release $TAG published"
+            echo ""
+            echo "- size: $EXPECTED_SIZE bytes"
+            echo "- sha256: $EXPECTED_SHA256"
+            echo "- asset verified by anonymous download"
+            echo "- manifest.json updated on main"
+          } >> "$GITHUB_STEP_SUMMARY"
