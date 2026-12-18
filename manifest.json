@@ -1,9 +1,9 @@
 {
-  "versionCode": 1080,
-  "versionName": "1.8.0",
-  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.8.0/AccessibleStudyHub-1.8.0.apk",
-  "sizeBytes": 133664177,
-  "sha256": "c8421000958fc981471856bf6ef77f2a43d0e04d6b75813f0289d6086e5b6b5b",
-  "notes": "The quiz is now yours to set up: pick a category, then a topic from that category, then how many questions, then the mode, then the language. Press Next, choose a topic, and pick Beginner, Medium or Hard to start at that level.\n\nEvery level shows how many questions it really holds. A level with only a few says \"short session\" instead of pretending to be longer, and a level with none is shown as empty rather than quietly hidden.\n\nThe commentary follows the language you pick. Hindi rounds get the Hindi host and Hindi lines, English rounds get the English host, and the questions are read in the language of the run.\n\nThe whole question bank is in Hindi: 10,379 of the 11,009 questions. 630 stay in English by design, mostly English language and reasoning, where the English word is the thing being tested. If you pick Hindi and meet an English question, the screen says so instead of leaving you guessing.\n\nEvery question now has a difficulty and a stable id, which is what makes the three levels real and lets a question keep the same name everywhere.\n\nSigning in no longer expires after an hour; the app renews it in the background.",
+  "versionCode": 1081,
+  "versionName": "1.8.1",
+  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.8.1/AccessibleStudyHub-1.8.1.apk",
+  "sizeBytes": 133673653,
+  "sha256": "4f5671fce01fdde4ace73a3199955c0d67c18901711a7737dd2b98e48090073f",
+  "notes": "The quiz is yours to set up: pick a category, then a topic from that category, then how many questions, then the mode, then the language. Press Next, choose a topic, and pick Beginner, Medium or Hard to start at that level.\n\nA round can now be up to 150 questions, so a quiz can match a full competitive paper instead of topping out well below one.\n\nReasoning is now in Hindi too, with the English words kept where the English word is the thing being asked about. The question bank is 10,494 questions in Hindi out of 11,009; the 515 that stay in English are in English Language and General Science.\n\nEvery level shows how many questions it really holds. A level that cannot fill the round you chose says so instead of pretending to be longer, and a level with none is shown as empty rather than quietly hidden.\n\nEvery question has a difficulty and a stable id, which is what makes the three levels real and lets a question keep the same name everywhere.\n\nSigning in no longer expires after an hour; the app renews it in the background.",
   "mandatory": true
 }
