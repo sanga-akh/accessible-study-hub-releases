@@ -1,9 +1,9 @@
 {
-  "versionCode": 1092,
-  "versionName": "1.9.2",
-  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.9.2/AccessibleStudyHub-1.9.2.apk",
-  "sizeBytes": 135602283,
-  "sha256": "73ee7de7af3b30c047eb49ae495154309fd8bc7994a0850701cf28dc18999060",
-  "notes": "New in this build:\n- The quiz moves on by itself after an answer, once the explanation has had its time. Choose 10, 15, 20 or 30 seconds in the quiz setup, or turn it off. Fifteen seconds is the default. The next question never arrives while you are still on the last one, and pressing Next always works.\n- The wallet shows your coins on the row itself, and the wallet opens on the number.\n- Refer a friend, in Profile: your code, a copy button and a share button. Coins from a referral are not credited yet, and the screen says so.\n- Notifications on Home, under the search button: announcements and exam dates, new blog posts, and a course added to your account, newest first, with new ones marked. In-app only; nothing is pushed.\n- Play with a friend: the 1v1 quiz is here. Choosing it opens the invite screen, and a round starts only when the friend accepts. This is the part being tested on two phones in this build. Solo practice and two players on one phone are unchanged.\n- The enrollment form now opens with the course already chosen in its dropdown.\n\nIf the 1v1 invite does not work between two phones, everything else in this build still works: solo quizzes, the local two-player quiz, courses, the blog and the tools.",
+  "versionCode": 1093,
+  "versionName": "1.9.3",
+  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.9.3/AccessibleStudyHub-1.9.3.apk",
+  "sizeBytes": 136257643,
+  "sha256": "369731eee9bf0a9c2a50acae611ad11e1cca77ec0dccee4128f6334c67b211c4",
+  "notes": "New in 1.9.3:\n- Account types. Sign up as Personal, Student or Organization. An organization gives its registration number and a certificate, and stays pending until an admin approves it. Personal and Student accounts need no approval.\n- A Chat tab. It lists verified organizations; you can write to one and to nobody else. A pending or suspended organization does not appear.\n- An admin account screen: every account with its type and status, and the power to approve, reject, suspend or hide it.\n- Notifications are now tappable and open the post, course or notice they point to. The Updates heading is gone, and extra headings were removed across the app.\n- Home shows Important Highlights only. Today and Resume moved to Profile. The Courses tab has a shared category list.\n- Blog: ordered text and link blocks, a summary line, an editor, and 22 bundled posts.\n- Internship departments get their own application forms with interview slots, set up by an admin.\n- Courses longer than 30 days are paid, with every fee capped at Rs 10,000.\n- Quiz auto-next (Off, 10, 15, 20 or 30 seconds), coins in the wallet, a Refer screen, and 1v1 with a friend.",
   "mandatory": true
 }
