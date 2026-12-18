@@ -1,9 +1,9 @@
 {
-  "versionCode": 1081,
-  "versionName": "1.8.1",
-  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.8.1/AccessibleStudyHub-1.8.1.apk",
-  "sizeBytes": 133673653,
-  "sha256": "4f5671fce01fdde4ace73a3199955c0d67c18901711a7737dd2b98e48090073f",
-  "notes": "The quiz is yours to set up: pick a category, then a topic from that category, then how many questions, then the mode, then the language. Press Next, choose a topic, and pick Beginner, Medium or Hard to start at that level.\n\nA round can now be up to 150 questions, so a quiz can match a full competitive paper instead of topping out well below one.\n\nReasoning is now in Hindi too, with the English words kept where the English word is the thing being asked about. The question bank is 10,494 questions in Hindi out of 11,009; the 515 that stay in English are in English Language and General Science.\n\nEvery level shows how many questions it really holds. A level that cannot fill the round you chose says so instead of pretending to be longer, and a level with none is shown as empty rather than quietly hidden.\n\nEvery question has a difficulty and a stable id, which is what makes the three levels real and lets a question keep the same name everywhere.\n\nSigning in no longer expires after an hour; the app renews it in the background.",
+  "versionCode": 1090,
+  "versionName": "1.9.0",
+  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.9.0/AccessibleStudyHub-1.9.0.apk",
+  "sizeBytes": 134868289,
+  "sha256": "6646dea006706ad4e59a0906f1750b84c564c09bd2b6b92f922e3de164bb0e6f",
+  "notes": "Four new topics: Banking Awareness, Hindi Literature, General Hindi, and Hindi Teaching Methods. The bank is now 14,168 questions across 20 topics, 13,653 of them in Hindi.\n\nThe commentary language is now chosen in the quiz setup, beside the question language, so it is where you are when you start a quiz rather than buried in Settings. The two are independent: Hindi questions with English commentary works, and the commentary follows your question language until you set it yourself.\n\nBeginner, Medium and Hard now hold real questions across the whole bank. Where a topic's levels are not marked yet, the setup offers \"All questions\" with the real count instead of pretending to have a level.\n\nDuplicated questions were swept out of the bank: 96 copies removed, and 17 of those had the wrong answer standing in the surviving copy, so a right answer can no longer be marked wrong by a duplicate.\n\nEvery question keeps the same name it had before, so a quiz in progress and any saved history still point at the right question.",
   "mandatory": true
 }
