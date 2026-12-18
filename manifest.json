@@ -1,9 +1,9 @@
 {
-  "versionCode": 1079,
-  "versionName": "1.7.9",
-  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.7.9/AccessibleStudyHub-1.7.9.apk",
-  "sizeBytes": 129319136,
-  "sha256": "e0795af64432ead456e9d901e2f07da9cb53ea80c86ee0ba8c9a41972a24216d",
-  "notes": "The crowd and the sad tone now play with the host's voice instead of being cut off.\nChoose 5, 10, 20 or 30 questions a run.\nMarks are shown while the quiz runs and on the result screen.\nEvery answer now explains why the right option is right.\n11,042 questions across 16 topics, every one with an explanation.",
+  "versionCode": 1080,
+  "versionName": "1.8.0",
+  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.8.0/AccessibleStudyHub-1.8.0.apk",
+  "sizeBytes": 133664177,
+  "sha256": "c8421000958fc981471856bf6ef77f2a43d0e04d6b75813f0289d6086e5b6b5b",
+  "notes": "The quiz is now yours to set up: pick a category, then a topic from that category, then how many questions, then the mode, then the language. Press Next, choose a topic, and pick Beginner, Medium or Hard to start at that level.\n\nEvery level shows how many questions it really holds. A level with only a few says \"short session\" instead of pretending to be longer, and a level with none is shown as empty rather than quietly hidden.\n\nThe commentary follows the language you pick. Hindi rounds get the Hindi host and Hindi lines, English rounds get the English host, and the questions are read in the language of the run.\n\nThe whole question bank is in Hindi: 10,379 of the 11,009 questions. 630 stay in English by design, mostly English language and reasoning, where the English word is the thing being tested. If you pick Hindi and meet an English question, the screen says so instead of leaving you guessing.\n\nEvery question now has a difficulty and a stable id, which is what makes the three levels real and lets a question keep the same name everywhere.\n\nSigning in no longer expires after an hour; the app renews it in the background.",
   "mandatory": true
 }
