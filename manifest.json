@@ -1,1 +1,9 @@
-{"versionCode":1078,"versionName":"1.7.8","apkUrl":"https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.7.8/AccessibleStudyHub-1.7.8.apk","sizeBytes":128993180,"sha256":"a2147868d998c6c32ee8661594cc5d38cd82f4a5963e29484738b2cb29c40918","notes":"New Quiz tab with a KBC-style screen and a recorded host voice, male or female.\nQuizzes on 16 topics for national and state exams, 11,046 questions, every answer checked.\nThe whole app now sits behind sign-in, with a profile step after it.\nEvery message now appears on screen and is announced by the screen reader; the app no longer speaks.\nCoins for correct answers, a wallet inside Profile, and one-vs-one on the same phone.","mandatory":false}
+{
+  "versionCode": 1079,
+  "versionName": "1.7.9",
+  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.7.9/AccessibleStudyHub-1.7.9.apk",
+  "sizeBytes": 129319136,
+  "sha256": "e0795af64432ead456e9d901e2f07da9cb53ea80c86ee0ba8c9a41972a24216d",
+  "notes": "The crowd and the sad tone now play with the host's voice instead of being cut off.\nChoose 5, 10, 20 or 30 questions a run.\nMarks are shown while the quiz runs and on the result screen.\nEvery answer now explains why the right option is right.\n11,042 questions across 16 topics, every one with an explanation.",
+  "mandatory": true
+}
