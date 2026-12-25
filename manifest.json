@@ -1,9 +1,9 @@
 {
-  "versionCode": 11035,
-  "versionName": "1.10.35",
-  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.10.35/AccessibleStudyHub-1.10.35.apk",
-  "sizeBytes": 95318823,
-  "sha256": "56ea7b8a67a0c1d2b92bcf97452ff5499458f6408eb3882aa5aa185c8de1a98c",
+  "versionCode": 11036,
+  "versionName": "1.10.36",
+  "apkUrl": "https://github.com/sanga-akh/accessible-study-hub-releases/releases/download/v1.10.36/AccessibleStudyHub-1.10.36.apk",
+  "sizeBytes": 95319059,
+  "sha256": "8c98266307ab25c838c89b1585e7dafe02e72d353aac23b46331def22c264d06",
   "notes": "",
   "mandatory": true
 }
