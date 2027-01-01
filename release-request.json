@@ -1,0 +1,12 @@
+{
+  "version_name": "1.10.105",
+  "version_code": "11105",
+  "expected_size": "77696776",
+  "expected_sha256": "a328fd969b5cd4834bd2d87916403d1a4fdc59b2fed30e13239a0bf94b5056e5",
+  "drive_folder_id": "1rWGv1yQOfRM47S6-7Mb8IPoBK_RG4w_3",
+  "part_ids": "1p6nvbbob4EVDkXhl5bPHOhc0XwWQD0UD,1o9IFiBXM693QUFK2SF-ykB2rFw9UDfjj,1JvSlkgNlxdxJvifSFXT1kprnxclSs7Od,1BVFdm5OGxuNXM6tondPjGE9TwVhWAQBR,1HrgiQP9aMgF5nFAsOHTgpmgq5SQZikGR",
+  "notes": "",
+  "mandatory": false,
+  "publish_asset": true,
+  "update_manifest": true
+}
