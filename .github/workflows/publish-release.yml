@@ -1,0 +1,355 @@
+# Joins and verifies APK parts, publishes a release, and updates the manifest using only the runner's GITHUB_TOKEN.
+name: Publish verified direct APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v1.10.103
+        required: true
+        type: string
+      version_name:
+        description: APK versionName
+        required: true
+        type: string
+      version_code:
+        description: APK versionCode
+        required: true
+        type: string
+      expected_size:
+        description: Expected joined APK size in bytes
+        required: true
+        type: string
+      expected_sha256:
+        description: Expected joined APK SHA-256
+        required: true
+        type: string
+      drive_folder_id:
+        description: Google Drive folder containing this release's parts
+        required: false
+        type: string
+      part_ids:
+        description: Ordered comma-separated Google Drive file IDs
+        required: false
+        type: string
+      notes:
+        description: Exact release notes
+        required: true
+        type: string
+      mandatory:
+        description: Whether this update is mandatory
+        required: true
+        default: false
+        type: boolean
+      publish_asset:
+        description: Join, verify, create the release, and upload the APK
+        required: true
+        default: true
+        type: boolean
+      update_manifest:
+        description: Point the in-app updater at this release after validation
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Validate release inputs
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          PART_IDS: ${{ inputs.part_ids }}
+          DRIVE_FOLDER_ID: ${{ inputs.drive_folder_id }}
+          MANDATORY: ${{ inputs.mandatory }}
+          PUBLISH_ASSET: ${{ inputs.publish_asset }}
+          UPDATE_MANIFEST: ${{ inputs.update_manifest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          checks = [
+              (re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', os.environ['TAG']) is not None, 'invalid tag'),
+              (os.environ['TAG'] == 'v' + os.environ['VERSION_NAME'], 'tag/version mismatch'),
+              (re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', os.environ['VERSION_NAME']) is not None, 'invalid version name'),
+              (re.fullmatch(r'[0-9]+', os.environ['VERSION_CODE']) is not None, 'invalid version code'),
+              (re.fullmatch(r'[0-9]+', os.environ['EXPECTED_SIZE']) is not None, 'invalid expected size'),
+              (re.fullmatch(r'[0-9a-fA-F]{64}', os.environ['EXPECTED_SHA256']) is not None, 'invalid expected SHA-256'),
+              (os.environ['MANDATORY'].lower() in ('true', 'false'), 'mandatory must be true or false'),
+              (os.environ['PUBLISH_ASSET'].lower() in ('true', 'false'), 'publish_asset must be true or false'),
+              (os.environ['UPDATE_MANIFEST'].lower() in ('true', 'false'), 'update_manifest must be true or false'),
+          ]
+          for ok, message in checks:
+              if not ok:
+                  print('::error::' + message)
+                  sys.exit(1)
+          publish_asset = os.environ['PUBLISH_ASSET'].lower() == 'true'
+          update_manifest = os.environ['UPDATE_MANIFEST'].lower() == 'true'
+          if not publish_asset and not update_manifest:
+              print('::error::at least one of publish_asset or update_manifest must be true')
+              sys.exit(1)
+          if publish_asset:
+              if not re.fullmatch(r'[A-Za-z0-9_-]{10,100}', os.environ['DRIVE_FOLDER_ID']):
+                  print('::error::invalid Drive folder ID')
+                  sys.exit(1)
+              ids = os.environ['PART_IDS'].split(',')
+              if not 1 <= len(ids) <= 20 or any(not re.fullmatch(r'[A-Za-z0-9_-]{10,100}', item) for item in ids):
+                  print('::error::part_ids must contain 1 to 20 valid Drive IDs')
+                  sys.exit(1)
+              print(f'Inputs valid; {len(ids)} ordered part IDs.')
+          else:
+              print('Manifest-only run; release asset must already exist.')
+          PY
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "${PUBLISH_ASSET,,}" = true ]; then
+              echo "::error::release $TAG already exists; refusing to overwrite it"
+              exit 1
+            fi
+          else
+            if [ "${UPDATE_MANIFEST,,}" = true ] && [ "${PUBLISH_ASSET,,}" = false ]; then
+              echo "::error::cannot update manifest; release $TAG does not exist"
+              exit 1
+            fi
+          fi
+          if [ "${PUBLISH_ASSET,,}" = true ] && git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::tag $TAG already exists; refusing to overwrite it"
+            exit 1
+          fi
+
+      - name: Download ordered Drive parts
+        if: ${{ inputs.publish_asset }}
+        env:
+          PART_IDS: ${{ inputs.part_ids }}
+          DRIVE_FOLDER_ID: ${{ inputs.drive_folder_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p parts
+          IFS=',' read -r -a IDS <<< "$PART_IDS"
+          echo "::add-mask::$DRIVE_FOLDER_ID"
+          for id in "${IDS[@]}"; do echo "::add-mask::$id"; done
+          index=0
+          for id in "${IDS[@]}"; do
+            [[ "$id" =~ ^[A-Za-z0-9_-]{10,100}$ ]] || { echo '::error::invalid Drive ID'; exit 1; }
+            out=$(printf 'parts/part-%03d.bin' "$index")
+            url="https://drive.usercontent.google.com/download?id=${id}&export=download&confirm=t"
+            code=$(curl -sS -L --retry 3 --retry-delay 2 -o "$out" -w '%{http_code}' "$url" || true)
+            size=$(stat -c %s "$out" 2>/dev/null || echo 0)
+            echo "Part $((index + 1)): HTTP $code, $size bytes"
+            [ "$code" = 200 ] && [ "$size" -gt 0 ] || { echo '::error::Drive part download failed'; exit 1; }
+            if head -c 4096 "$out" | grep -Eiq '<!doctype html|<html'; then
+              echo '::error::Drive returned HTML instead of part bytes'
+              exit 1
+            fi
+            index=$((index + 1))
+          done
+          [ "$index" -gt 0 ] || { echo '::error::no parts downloaded'; exit 1; }
+
+      - name: Join and verify exact size and SHA-256
+        if: ${{ inputs.publish_asset }}
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          cat parts/part-*.bin > "$APK"
+          actual_size=$(stat -c %s "$APK")
+          actual_sha=$(sha256sum "$APK" | awk '{print $1}')
+          echo "Joined APK: $APK"
+          echo "Size: $actual_size bytes"
+          echo "SHA-256: $actual_sha"
+          [ "$actual_size" = "$EXPECTED_SIZE" ] || { echo '::error::joined size mismatch'; exit 1; }
+          [ "$actual_sha" = "$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')" ] || { echo '::error::joined SHA-256 mismatch'; exit 1; }
+          echo 'Size and SHA-256 match.'
+
+      - name: Check package, version, signing certificate, and ABIs
+        if: ${{ inputs.publish_asset }}
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          SDK_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_HOME" ] || [ ! -d "$SDK_HOME/build-tools" ]; then
+            echo '::error::Android build tools are unavailable on this runner'
+            exit 1
+          fi
+          BUILD_TOOLS=$(find "$SDK_HOME/build-tools" -maxdepth 2 -type f -name aapt | sort -V | tail -n 1 | xargs -r dirname)
+          [ -n "$BUILD_TOOLS" ] || { echo '::error::aapt not found'; exit 1; }
+          AAPT="$BUILD_TOOLS/aapt"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          "$AAPT" dump badging "$APK" > /tmp/badging.txt
+          python3 - "$VERSION_NAME" "$VERSION_CODE" <<'PY'
+          import re, sys
+          text = open('/tmp/badging.txt', encoding='utf-8').read()
+          match = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']*)'", text, re.M)
+          expected = ('com.accessiblestudyhub.nativeapp', sys.argv[2], sys.argv[1])
+          if not match or match.groups() != expected:
+              print('::error::APK package/version mismatch: ' + (str(match.groups()) if match else 'package line missing'))
+              sys.exit(1)
+          print('APK package and version verified.')
+          PY
+          "$APKSIGNER" verify --print-certs "$APK" > /tmp/certs.txt
+          python3 - <<'PY'
+          import re, sys
+          text = open('/tmp/certs.txt', encoding='utf-8').read()
+          match = re.search(r'Signer #1 certificate SHA-1 digest:\s*([0-9a-fA-F:]+)', text)
+          expected = 'de316cb6aba4a863424d721dfd6ca4b594916093'
+          if not match or match.group(1).replace(':', '').lower() != expected:
+              print('::error::APK signing certificate SHA-1 mismatch')
+              sys.exit(1)
+          print('APK signing certificate SHA-1 verified.')
+          PY
+          unzip -t "$APK" >/dev/null
+          for abi in arm64-v8a armeabi-v7a; do
+            for lib in libflutter.so libapp.so; do
+              path="lib/$abi/$lib"
+              unzip -Z1 "$APK" | grep -Fxq "$path" || { echo "::error::$path missing"; exit 1; }
+              unzip -p "$APK" "$path" > /tmp/library.so
+              header=$(readelf -h /tmp/library.so)
+              if [ "$abi" = arm64-v8a ]; then
+                echo "$header" | grep -q 'Class:.*ELF64' && echo "$header" | grep -q 'Machine:.*AArch64' || { echo "::error::$path is not ELF64/AArch64"; exit 1; }
+              else
+                echo "$header" | grep -q 'Class:.*ELF32' && echo "$header" | grep -q 'Machine:.*ARM' || { echo "::error::$path is not ELF32/ARM"; exit 1; }
+              fi
+            done
+          done
+          echo 'Both ABIs contain the required libraries with the expected ELF classes.'
+
+      - name: Create release and upload APK
+        if: ${{ inputs.publish_asset }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          gh release create "$TAG" "$APK" --title "$TAG" --notes "$NOTES" --target main --latest
+          echo "Release $TAG created with $APK."
+
+      - name: Verify public asset download
+        if: ${{ inputs.publish_asset || inputs.update_manifest }}
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          APK="AccessibleStudyHub-${VERSION_NAME}.apk"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${APK}"
+          curl -fsS -L --retry 3 -o /tmp/published.apk "$url"
+          size=$(stat -c %s /tmp/published.apk)
+          sha=$(sha256sum /tmp/published.apk | awk '{print $1}')
+          echo "Anonymous asset download: $size bytes, SHA-256 $sha"
+          [ "$size" = "$EXPECTED_SIZE" ] || { echo '::error::published asset size mismatch'; exit 1; }
+          [ "$sha" = "$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')" ] || { echo '::error::published asset SHA-256 mismatch'; exit 1; }
+
+      - name: Write manifest on main
+        if: ${{ inputs.update_manifest }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          NOTES: ${{ inputs.notes }}
+          MANDATORY: ${{ inputs.mandatory }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          tag = os.environ['TAG']
+          name = os.environ['VERSION_NAME']
+          manifest = {
+              'versionCode': int(os.environ['VERSION_CODE']),
+              'versionName': name,
+              'apkUrl': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/AccessibleStudyHub-{name}.apk",
+              'sizeBytes': int(os.environ['EXPECTED_SIZE']),
+              'sha256': os.environ['EXPECTED_SHA256'].lower(),
+              'notes': os.environ['NOTES'],
+              'mandatory': os.environ['MANDATORY'].lower() == 'true',
+          }
+          with open('manifest.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, ensure_ascii=False, separators=(',', ':'))
+              f.write('\n')
+          print('Manifest prepared for ' + name)
+          PY
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add manifest.json
+          git commit -m "manifest: ${VERSION_NAME}"
+          git push origin HEAD:main
+
+      - name: Verify Contents API and cache-busted raw manifest
+        if: ${{ inputs.update_manifest }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+          EXPECTED_SIZE: ${{ inputs.expected_size }}
+          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          NOTES: ${{ inputs.notes }}
+          MANDATORY: ${{ inputs.mandatory }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/vnd.github+json' -H 'Cache-Control: no-cache' \
+            "/repos/${GITHUB_REPOSITORY}/contents/manifest.json?ref=main" > /tmp/contents.json
+          python3 - <<'PY'
+          import base64, json, os, sys
+          obj = json.load(open('/tmp/contents.json', encoding='utf-8'))
+          data = json.loads(base64.b64decode(obj['content']))
+          expected = {
+              'versionName': os.environ['VERSION_NAME'],
+              'versionCode': int(os.environ['VERSION_CODE']),
+              'sizeBytes': int(os.environ['EXPECTED_SIZE']),
+              'sha256': os.environ['EXPECTED_SHA256'].lower(),
+              'mandatory': os.environ['MANDATORY'].lower() == 'true',
+              'notes': os.environ['NOTES'],
+              'apkUrl': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{os.environ['VERSION_NAME']}/AccessibleStudyHub-{os.environ['VERSION_NAME']}.apk",
+          }
+          if any(data.get(k) != v for k, v in expected.items()):
+              print('::error::Contents API manifest does not match release inputs')
+              sys.exit(1)
+          print('Contents API manifest matches the new release.')
+          PY
+          raw="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/main/manifest.json?t=$(date +%s%3N)"
+          curl -fsS -H 'Cache-Control: no-cache' -H 'Pragma: no-cache' "$raw" -o /tmp/raw.json
+          python3 - <<'PY'
+          import json, os, sys
+          data = json.load(open('/tmp/raw.json', encoding='utf-8'))
+          expected = {
+              'versionName': os.environ['VERSION_NAME'],
+              'versionCode': int(os.environ['VERSION_CODE']),
+              'sizeBytes': int(os.environ['EXPECTED_SIZE']),
+              'sha256': os.environ['EXPECTED_SHA256'].lower(),
+              'mandatory': os.environ['MANDATORY'].lower() == 'true',
+              'notes': os.environ['NOTES'],
+          }
+          if any(data.get(k) != v for k, v in expected.items()):
+              print('::error::cache-busted raw manifest does not match release inputs')
+              sys.exit(1)
+          print('Cache-busted raw manifest matches the new release.')
+          PY
