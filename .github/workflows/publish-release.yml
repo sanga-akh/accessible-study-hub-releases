@@ -230,21 +230,14 @@ jobs:
           text = open(sys.argv[1], encoding='utf-8').read()
           expected = os.environ['EXPECTED_CERT_SHA1'].lower()
           label = os.environ['CERT_LABEL']
-          match = re.search(r'^\s*Signer #1 certificate SHA-1 digest:\s*([0-9a-fA-F:]+)\s*$', text, re.I | re.M)
-          if not match:
-              print(f'Observed signer SHA-1 ({label}): <missing or unparseable>')
-              print(f'Expected signer SHA-1: {expected}')
-              print('apksigner signer/digest lines:')
-              for line in text.splitlines():
-                  if 'signer' in line.lower() or 'digest' in line.lower():
-                      print(line)
-              print('::error::could not parse signer SHA-1 from apksigner output')
-              sys.exit(1)
-          observed = match.group(1).replace(':', '').lower()
+          digest_line = re.search(
+              r'^\s*(?:Signer\s+#\d+\s+certificate|V[23]\s+Signer:\s*certificate)\s+SHA-1\s+digest:\s*(.*?)\s*$',
+              text, re.I | re.M)
+          observed = digest_line.group(1).replace(':', '').lower() if digest_line else '<missing>'
           print(f'Observed signer SHA-1 ({label}): {observed}')
           print(f'Expected signer SHA-1: {expected}')
-          if not re.fullmatch(r'[0-9a-f]{40}', observed):
-              print('::error::parsed signer SHA-1 is not 40 hexadecimal characters')
+          if not digest_line:
+              print('::error::no signer SHA-1 digest line found in apksigner output')
               sys.exit(1)
           if observed != expected:
               print('::error::APK signing certificate SHA-1 mismatch')
