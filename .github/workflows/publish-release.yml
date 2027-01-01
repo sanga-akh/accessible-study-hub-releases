@@ -2,6 +2,10 @@
 name: Publish verified direct APK
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - release-request.json
   workflow_dispatch:
     inputs:
       tag:
@@ -56,7 +60,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: publish-${{ inputs.tag }}
+  group: publish-${{ inputs.tag || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -68,18 +72,61 @@ jobs:
         with:
           ref: main
 
+      - name: Resolve release inputs
+        id: release_inputs
+        env:
+          DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, uuid
+          from pathlib import Path
+          event = os.environ["GITHUB_EVENT_NAME"]
+          if event == "workflow_dispatch":
+              data = json.loads(os.environ["DISPATCH_INPUTS"])
+          elif event == "push":
+              data = json.loads(Path("release-request.json").read_text(encoding="utf-8"))
+          else:
+              raise SystemExit("unsupported event: " + event)
+          if not isinstance(data, dict):
+              raise SystemExit("release request must be a JSON object")
+          required = ("version_name", "version_code", "expected_size", "expected_sha256", "drive_folder_id", "part_ids", "notes", "mandatory", "publish_asset", "update_manifest")
+          missing = [key for key in required if key not in data]
+          if missing:
+              raise SystemExit("missing release inputs: " + ", ".join(missing))
+          string_fields = ("version_name", "version_code", "expected_size", "expected_sha256", "drive_folder_id", "part_ids", "notes")
+          boolean_fields = ("mandatory", "publish_asset", "update_manifest")
+          if any(not isinstance(data[key], str) for key in string_fields):
+              raise SystemExit("release input string fields must be strings")
+          if any(not isinstance(data[key], bool) for key in boolean_fields):
+              raise SystemExit("release input flag fields must be booleans")
+          if event == "push":
+              if "tag" in data:
+                  raise SystemExit("release-request.json must omit tag; it is derived from version_name")
+              data["tag"] = "v" + data["version_name"]
+          keys = ("tag", "version_name", "version_code", "expected_size", "expected_sha256", "drive_folder_id", "part_ids", "notes", "mandatory", "publish_asset", "update_manifest")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              for key in keys:
+                  value = data[key]
+                  text = str(value).lower() if isinstance(value, bool) else value
+                  delimiter = uuid.uuid4().hex
+                  while delimiter in text:
+                      delimiter = uuid.uuid4().hex
+                  output.write(f"{key}<<{delimiter}\n{text}\n{delimiter}\n")
+          PY
+
       - name: Validate release inputs
         env:
-          TAG: ${{ inputs.tag }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          EXPECTED_SIZE: ${{ inputs.expected_size }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
-          PART_IDS: ${{ inputs.part_ids }}
-          DRIVE_FOLDER_ID: ${{ inputs.drive_folder_id }}
-          MANDATORY: ${{ inputs.mandatory }}
-          PUBLISH_ASSET: ${{ inputs.publish_asset }}
-          UPDATE_MANIFEST: ${{ inputs.update_manifest }}
+          TAG: ${{ steps.release_inputs.outputs.tag }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release_inputs.outputs.version_code }}
+          EXPECTED_SIZE: ${{ steps.release_inputs.outputs.expected_size }}
+          EXPECTED_SHA256: ${{ steps.release_inputs.outputs.expected_sha256 }}
+          PART_IDS: ${{ steps.release_inputs.outputs.part_ids }}
+          DRIVE_FOLDER_ID: ${{ steps.release_inputs.outputs.drive_folder_id }}
+          MANDATORY: ${{ steps.release_inputs.outputs.mandatory }}
+          PUBLISH_ASSET: ${{ steps.release_inputs.outputs.publish_asset }}
+          UPDATE_MANIFEST: ${{ steps.release_inputs.outputs.update_manifest }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -134,10 +181,10 @@ jobs:
           fi
 
       - name: Download ordered Drive parts
-        if: ${{ inputs.publish_asset }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.publish_asset) }}
         env:
-          PART_IDS: ${{ inputs.part_ids }}
-          DRIVE_FOLDER_ID: ${{ inputs.drive_folder_id }}
+          PART_IDS: ${{ steps.release_inputs.outputs.part_ids }}
+          DRIVE_FOLDER_ID: ${{ steps.release_inputs.outputs.drive_folder_id }}
         run: |
           set -euo pipefail
           mkdir -p parts
@@ -162,11 +209,11 @@ jobs:
           [ "$index" -gt 0 ] || { echo '::error::no parts downloaded'; exit 1; }
 
       - name: Join and verify exact size and SHA-256
-        if: ${{ inputs.publish_asset }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.publish_asset) }}
         env:
-          VERSION_NAME: ${{ inputs.version_name }}
-          EXPECTED_SIZE: ${{ inputs.expected_size }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          EXPECTED_SIZE: ${{ steps.release_inputs.outputs.expected_size }}
+          EXPECTED_SHA256: ${{ steps.release_inputs.outputs.expected_sha256 }}
         run: |
           set -euo pipefail
           APK="AccessibleStudyHub-${VERSION_NAME}.apk"
@@ -181,10 +228,10 @@ jobs:
           echo 'Size and SHA-256 match.'
 
       - name: Check package, version, signing certificate, and ABIs
-        if: ${{ inputs.publish_asset }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.publish_asset) }}
         env:
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release_inputs.outputs.version_code }}
         run: |
           set -euo pipefail
           SDK_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
@@ -273,12 +320,12 @@ jobs:
           echo 'Both ABIs contain the required libraries with the expected ELF classes.'
 
       - name: Create release and upload APK
-        if: ${{ inputs.publish_asset }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.publish_asset) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          NOTES: ${{ inputs.notes }}
+          TAG: ${{ steps.release_inputs.outputs.tag }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          NOTES: ${{ steps.release_inputs.outputs.notes }}
         run: |
           set -euo pipefail
           APK="AccessibleStudyHub-${VERSION_NAME}.apk"
@@ -286,12 +333,12 @@ jobs:
           echo "Release $TAG created with $APK."
 
       - name: Verify public asset download
-        if: ${{ inputs.publish_asset || inputs.update_manifest }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.publish_asset) || fromJSON(steps.release_inputs.outputs.update_manifest) }}
         env:
-          TAG: ${{ inputs.tag }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          EXPECTED_SIZE: ${{ inputs.expected_size }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
+          TAG: ${{ steps.release_inputs.outputs.tag }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          EXPECTED_SIZE: ${{ steps.release_inputs.outputs.expected_size }}
+          EXPECTED_SHA256: ${{ steps.release_inputs.outputs.expected_sha256 }}
         run: |
           set -euo pipefail
           APK="AccessibleStudyHub-${VERSION_NAME}.apk"
@@ -304,16 +351,16 @@ jobs:
           [ "$sha" = "$(printf '%s' "$EXPECTED_SHA256" | tr 'A-F' 'a-f')" ] || { echo '::error::published asset SHA-256 mismatch'; exit 1; }
 
       - name: Write manifest on main
-        if: ${{ inputs.update_manifest }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.update_manifest) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          EXPECTED_SIZE: ${{ inputs.expected_size }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
-          NOTES: ${{ inputs.notes }}
-          MANDATORY: ${{ inputs.mandatory }}
+          TAG: ${{ steps.release_inputs.outputs.tag }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release_inputs.outputs.version_code }}
+          EXPECTED_SIZE: ${{ steps.release_inputs.outputs.expected_size }}
+          EXPECTED_SHA256: ${{ steps.release_inputs.outputs.expected_sha256 }}
+          NOTES: ${{ steps.release_inputs.outputs.notes }}
+          MANDATORY: ${{ steps.release_inputs.outputs.mandatory }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -341,15 +388,15 @@ jobs:
           git push origin HEAD:main
 
       - name: Verify Contents API and cache-busted raw manifest
-        if: ${{ inputs.update_manifest }}
+        if: ${{ fromJSON(steps.release_inputs.outputs.update_manifest) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION_NAME: ${{ inputs.version_name }}
-          VERSION_CODE: ${{ inputs.version_code }}
-          EXPECTED_SIZE: ${{ inputs.expected_size }}
-          EXPECTED_SHA256: ${{ inputs.expected_sha256 }}
-          NOTES: ${{ inputs.notes }}
-          MANDATORY: ${{ inputs.mandatory }}
+          VERSION_NAME: ${{ steps.release_inputs.outputs.version_name }}
+          VERSION_CODE: ${{ steps.release_inputs.outputs.version_code }}
+          EXPECTED_SIZE: ${{ steps.release_inputs.outputs.expected_size }}
+          EXPECTED_SHA256: ${{ steps.release_inputs.outputs.expected_sha256 }}
+          NOTES: ${{ steps.release_inputs.outputs.notes }}
+          MANDATORY: ${{ steps.release_inputs.outputs.mandatory }}
         run: |
           set -euo pipefail
           gh api -H 'Accept: application/vnd.github+json' -H 'Cache-Control: no-cache' \
