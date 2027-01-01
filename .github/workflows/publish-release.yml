@@ -208,17 +208,61 @@ jobs:
               sys.exit(1)
           print('APK package and version verified.')
           PY
-          "$APKSIGNER" verify --print-certs "$APK" > /tmp/certs.txt
-          python3 - <<'PY'
-          import re, sys
-          text = open('/tmp/certs.txt', encoding='utf-8').read()
-          match = re.search(r'Signer #1 certificate SHA-1 digest:\s*([0-9a-fA-F:]+)', text)
-          expected = 'de316cb6aba4a863424d721dfd6ca4b594916093'
-          if not match or match.group(1).replace(':', '').lower() != expected:
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "::error::apksigner is missing from the selected Android build-tools directory: $APKSIGNER"
+            exit 1
+          fi
+          EXPECTED_CERT_SHA1='de316cb6aba4a863424d721dfd6ca4b594916093'
+          verify_cert() {
+            local target="$1"
+            local label="$2"
+            local cert_file rc
+            cert_file=$(mktemp)
+            if ! "$APKSIGNER" verify --print-certs "$target" > "$cert_file"; then
+              echo "::error::apksigner failed for $label"
+              cat "$cert_file"
+              rm -f "$cert_file"
+              return 1
+            fi
+            rc=0
+            CERT_LABEL="$label" EXPECTED_CERT_SHA1="$EXPECTED_CERT_SHA1" python3 - "$cert_file" <<'PY' || rc=$?
+          import os, re, sys
+          text = open(sys.argv[1], encoding='utf-8').read()
+          expected = os.environ['EXPECTED_CERT_SHA1'].lower()
+          label = os.environ['CERT_LABEL']
+          match = re.search(r'^\s*Signer #1 certificate SHA-1 digest:\s*([0-9a-fA-F:]+)\s*$', text, re.I | re.M)
+          if not match:
+              print(f'Observed signer SHA-1 ({label}): <missing or unparseable>')
+              print(f'Expected signer SHA-1: {expected}')
+              print('apksigner signer/digest lines:')
+              for line in text.splitlines():
+                  if 'signer' in line.lower() or 'digest' in line.lower():
+                      print(line)
+              print('::error::could not parse signer SHA-1 from apksigner output')
+              sys.exit(1)
+          observed = match.group(1).replace(':', '').lower()
+          print(f'Observed signer SHA-1 ({label}): {observed}')
+          print(f'Expected signer SHA-1: {expected}')
+          if not re.fullmatch(r'[0-9a-f]{40}', observed):
+              print('::error::parsed signer SHA-1 is not 40 hexadecimal characters')
+              sys.exit(1)
+          if observed != expected:
               print('::error::APK signing certificate SHA-1 mismatch')
               sys.exit(1)
-          print('APK signing certificate SHA-1 verified.')
+          print(f'APK signing certificate SHA-1 verified ({label}).')
           PY
+            rm -f "$cert_file"
+            return "$rc"
+          }
+          KNOWN_GOOD_APK=/tmp/AccessibleStudyHub-1.10.102-known-good.apk
+          curl -fsS -L --retry 3 --retry-delay 2 -o "$KNOWN_GOOD_APK" "https://github.com/${GITHUB_REPOSITORY}/releases/download/v1.10.102/AccessibleStudyHub-1.10.102.apk"
+          known_good_size=$(stat -c %s "$KNOWN_GOOD_APK")
+          known_good_sha=$(sha256sum "$KNOWN_GOOD_APK" | awk '{print $1}')
+          echo "Known-good v1.10.102: $known_good_size bytes, SHA-256 $known_good_sha"
+          [ "$known_good_size" = 96245019 ] || { echo '::error::known-good v1.10.102 size changed'; exit 1; }
+          [ "$known_good_sha" = 5cb9e1e730baa1613165d045973e16ef566ba2ec02b95e9fd2c795b13085f201 ] || { echo '::error::known-good v1.10.102 SHA-256 changed'; exit 1; }
+          verify_cert "$KNOWN_GOOD_APK" 'known-good v1.10.102'
+          verify_cert "$APK" "release $VERSION_NAME"
           unzip -t "$APK" >/dev/null
           for abi in arm64-v8a armeabi-v7a; do
             for lib in libflutter.so libapp.so; do
