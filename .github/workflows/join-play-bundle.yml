@@ -1,0 +1,83 @@
+name: Join Play bundle
+
+# Joins the three parts of a Play .aab that were attached to a release, checks the
+# joined file's sha256, and only then attaches the single .aab to the same release.
+# If the hash does not match it fails and attaches nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag holding the parts
+        default: v1.10.105
+      expected_sha256:
+        description: Expected sha256 of the joined bundle
+        default: 448eed5fd1a103fd9db64b7b60ea9eee6c43ec8aee8506d16cef8b5e10ac289c
+
+permissions:
+  contents: write
+
+jobs:
+  join:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download the three parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p parts
+          REL=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          for n in part00 part01 part02; do
+            name="AShub-1.10.105-play.aab.$n"
+            id=$(printf '%s' "$REL" | jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id')
+            if [ -z "$id" ] || [ "$id" = "null" ]; then echo "missing asset: $name" >&2; exit 1; fi
+            curl -sSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${id}" -o "parts/$name"
+            ls -l "parts/$name"
+          done
+
+      - name: Join and check the hash
+        id: join
+        env:
+          EXPECTED: ${{ inputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          OUT=AccessibleStudyHub-1.10.105-play.aab
+          cat parts/AShub-1.10.105-play.aab.part00 \
+              parts/AShub-1.10.105-play.aab.part01 \
+              parts/AShub-1.10.105-play.aab.part02 > "$OUT"
+          SIZE=$(stat -c%s "$OUT")
+          GOT=$(sha256sum "$OUT" | cut -d' ' -f1)
+          echo "joined size: $SIZE"
+          echo "joined sha256: $GOT"
+          if [ "$GOT" != "$EXPECTED" ]; then
+            echo "HASH MISMATCH: expected $EXPECTED, got $GOT. Nothing will be attached." >&2
+            exit 1
+          fi
+          echo "hash matches"
+
+      - name: Attach the bundle to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          OUT=AccessibleStudyHub-1.10.105-play.aab
+          REL=$(curl -sS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          RID=$(printf '%s' "$REL" | jq -r '.id')
+          EXISTS=$(printf '%s' "$REL" | jq -r --arg name "$OUT" '.assets[] | select(.name == $name) | .id' | head -1)
+          if [ -n "$EXISTS" ] && [ "$EXISTS" != "null" ]; then
+            echo "an asset named $OUT already exists (id $EXISTS); deleting it first"
+            curl -sS -X DELETE -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/assets/${EXISTS}"
+          fi
+          curl -sS -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@$OUT" \
+            "https://uploads.github.com/repos/${GITHUB_REPOSITORY}/releases/${RID}/assets?name=${OUT}" \
+            | jq -r '{id, name, size, state}'
